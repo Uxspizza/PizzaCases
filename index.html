@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DBD Open Cases — Prototype</title>
+  <!-- Tailwind Play CDN for quick styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Доп. стили */
+    body { background: #0b0b0b; }
+  </style>
+</head>
+<body class="text-gray-100">
+  <div id="root" class="min-h-screen"></div>
+
+  <script type="module">
+  import React, { useState, useEffect, useRef } from 'https://esm.sh/react@18.2.0';
+  import { createRoot } from 'https://esm.sh/react-dom@18.2.0/client';
+
+  // --- Генерация кейсов и предметов (30 кейсов) ---
+  const baseCommons = ["Common Add-on","Small Medkit","Bandage Pack","Rusty Coin","Old Map","Scented Candle"];
+  const baseRares = ["Rare Perk","Enhanced Tool","Blood-Soaked Glove","Lucky Charm","Mori Token"];
+  const baseUltras = ["Ultra Perk","Exclusive Skin","Legendary Trophy"];
+
+  function generateItems(seed) {
+    // Простейшая схема: распределяем шансы по редкостям: 70%/25%/5%
+    const commons = baseCommons.map(n => ({ name: `${n} #${seed}`, rarity: 'common' }));
+    const rares = baseRares.map(n => ({ name: `${n} #${seed}`, rarity: 'rare' }));
+    const ultras = baseUltras.map(n => ({ name: `${n} #${seed}`, rarity: 'ultra' }));
+
+    const items = [];
+    const cChance = 0.7, rChance = 0.25, uChance = 0.05;
+    const cShare = cChance / commons.length;
+    const rShare = rChance / rares.length;
+    const uShare = uChance / ultras.length;
+
+    commons.forEach(i => items.push({ ...i, chance: cShare }));
+    rares.forEach(i => items.push({ ...i, chance: rShare }));
+    ultras.forEach(i => items.push({ ...i, chance: uShare }));
+    return items;
+  }
+
+  function generateCases() {
+    const arr = [];
+    for (let i = 1; i <= 30; i++) {
+      const price = 100 + (i - 1) * 25; // цена растёт
+      arr.push({ id: i, name: `Bloodweb Case #${i}`, price, items: generateItems(i) });
+    }
+    return arr;
+  }
+
+  // --- Рандомный выбор (кумулятивный) ---
+  function pickItem(items) {
+    const r = Math.random();
+    let cum = 0;
+    for (const it of items) {
+      cum += it.chance;
+      if (r < cum) return it;
+    }
+    return items[items.length - 1];
+  }
+
+  // --- Компоненты ---
+  function CaseCard({ c, onOpen }) {
+    return (
+      React.createElement('div', { className: 'bg-gray-800 p-3 rounded shadow flex flex-col justify-between h-full' },
+        React.createElement('div', null,
+          React.createElement('div', { className: 'font-semibold' }, c.name),
+          React.createElement('div', { className: 'text-sm text-gray-400' }, `Цена: ${c.price} монет`)
+        ),
+        React.createElement('div', null,
+          React.createElement('button', {
+            className: 'mt-3 w-full bg-red-600 hover:bg-red-700 py-2 rounded text-white',
+            onClick: () => onOpen(c)
+          }, 'Открыть кейс')
+        )
+      )
+    );
+  }
+
+  function App() {
+    const [cases] = useState(generateCases());
+    const [balance, setBalance] = useState(() => Number(localStorage.getItem('balance') || 2000));
+    const [history, setHistory] = useState(() => JSON.parse(localStorage.getItem('history') || '[]'));
+    const [animItem, setAnimItem] = useState(null);
+    const openingRef = useRef(false);
+
+    useEffect(() => localStorage.setItem('balance', String(balance)), [balance]);
+    useEffect(() => localStorage.setItem('history', JSON.stringify(history)), [history]);
+
+    const openCase = (c) => {
+      if (openingRef.current) return;
+      if (balance < c.price) { alert('Недостаточно средств.'); return; }
+      setBalance(b => b - c.price);
+      openingRef.current = true;
+
+      // создаём анимационную последовательность и проигрываем её, затем показываем финал
+      const seq = [];
+      for (let i = 0; i < 40; i++) seq.push(pickItem(c.items));
+
+      let t = 0;
+      const baseInterval = 40;
+      let interval = baseInterval;
+      const id = setInterval(() => {
+        setAnimItem(seq[t % seq.length]);
+        t++;
+        // постепенно замедляем
+        if (t > 20) interval += 8;
+        if (t * baseInterval + (t - 20) * 8 > 2200) { // около 2.2s
+          clearInterval(id);
+          const final = pickItem(c.items);
+          setAnimItem(final);
+          setHistory(h => [{ time: Date.now(), caseId: c.id, caseName: c.name, item: final }, ...h].slice(0, 200));
+          openingRef.current = false;
+        }
+      }, interval);
+    };
+
+    return (
+      React.createElement('div', { className: 'p-6 max-w-6xl mx-auto' },
+        React.createElement('header', { className: 'flex items-center justify-between mb-6' },
+          React.createElement('h1', { className: 'text-3xl font-bold' }, 'DBD Open Cases — Prototype'),
+          React.createElement('div', { className: 'flex items-center space-x-4' },
+            React.createElement('div', null, 'Баланс: ', React.createElement('span', { className: 'font-mono' }, balance)),
+            React.createElement('button', { className: 'bg-green-600 px-3 py-1 rounded', onClick: () => setBalance(b => b + 1000) }, 'Добавить 1000 (dev)')
+          )
+        ),
+
+        React.createElement('section', { className: 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4' },
+          cases.map(c => React.createElement('div', { key: c.id }, React.createElement(CaseCard, { c, onOpen: openCase })))
+        ),
+
+        React.createElement('section', { className: 'mt-6' },
+          React.createElement('h2', { className: 'text-xl font-semibold mb-2' }, 'Открытие'),
+          React.createElement('div', { className: 'h-40 bg-gray-800 rounded p-4 flex items-center justify-center' },
+            animItem ? (
+              React.createElement('div', { className: 'text-center' },
+                React.createElement('div', { className: 'text-sm text-gray-400' }, 'Выпало'),
+                React.createElement('div', { className: 'text-2xl font-bold mt-2' }, animItem.name),
+                React.createElement('div', { className: 'text-sm mt-1 text-gray-300' }, animItem.rarity)
+              )
+            ) : (
+              React.createElement('div', { className: 'text-gray-400' }, 'Ничего ещё не открыто')
+            )
+          )
+        ),
+
+        React.createElement('section', { className: 'mt-6' },
+          React.createElement('h2', { className: 'text-xl font-semibold mb-2' }, 'История'),
+          React.createElement('div', { className: 'bg-gray-800 rounded p-4 max-h-48 overflow-auto' },
+            history.length === 0 ? React.createElement('div', { className: 'text-gray-400' }, 'Пусто') : history.map((h, i) => (
+              React.createElement('div', { key: i, className: 'flex justify-between py-1 border-b border-gray-700' },
+                React.createElement('div', null,
+                  React.createElement('div', { className: 'font-semibold' }, h.item.name),
+                  React.createElement('div', { className: 'text-xs text-gray-400' }, `${h.caseName} • ${h.item.rarity}`)
+                ),
+                React.createElement('div', { className: 'text-xs text-gray-400' }, new Date(h.time).toLocaleString())
+              )
+            ))
+          )
+        ),
+
+        React.createElement('footer', { className: 'mt-6 text-sm text-gray-500' }, 'Прототип — реальных платежей нет. Для коммерческого использования нужны лицензии и юристы.')
+      )
+    );
+  }
+
+  const container = document.getElementById('root');
+  const root = createRoot(container);
+  root.render(React.createElement(App));
+
+  </script>
+</body>
+</html>
